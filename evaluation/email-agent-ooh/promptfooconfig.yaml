@@ -1,0 +1,782 @@
+description: Evaluation for email-agent-ooh master prompt
+
+prompts:
+  - file://../../prompt/email-agent-ooh.md
+
+providers:
+  - id: anthropic:messages:claude-sonnet-4-6
+    label: Sonnet 4.6
+
+defaultTest:
+  vars:
+    TENANT_ID: "test-tenant-001"
+    ATTACHMENTS: ""
+  assert:
+    - type: is-json
+
+tests:
+  # ── HAPPY PATH — LOG NEW JOB ─────────────────────────────────────────────
+
+  - description: "Clean job — APEX Property Group, Apex Hub South Manchester"
+    vars:
+      EMAIL_CONTENT: |
+        From: facilities@apexpropertygroup.co.uk
+        Subject: Heating fault — Apex Hub South
+        Date: 2026-04-08 07:30:00
+
+        Hi,
+
+        The heating system on the ground floor of Apex Hub South has stopped working completely. No heat across the whole floor. Can someone attend urgently?
+
+        Thanks,
+        David Marsh
+        Facilities Manager
+        Apex Property Group
+    assert:
+      - type: llm-rubric
+        value: "Classifies as 'job', priority is 2 (urgent), is_emergency is false, reporter_name is David Marsh, site_name references Apex Hub South, customer_name references Apex Property Group, confidence_score is present and equals confidence, customer_order_number is empty string, site_auto_id is present (integer or null), customer_auto_id is present (integer or null)"
+
+  - description: "Clean job — Customer ABC, Site MMM Penrith"
+    vars:
+      EMAIL_CONTENT: |
+        From: admin@customerabc.co.uk
+        Subject: Roof leak — Site MMM
+        Date: 2026-04-08 09:15:00
+
+        Hello,
+
+        We have a roof leak at Site MMM in Penrith. Water is coming through the ceiling in the main office area. Please arrange a repair as soon as possible.
+
+        Regards,
+        Karen Bell
+        Office Manager
+        Customer ABC
+    assert:
+      - type: llm-rubric
+        value: "Classifies as 'job', reporter_name is Karen Bell, site_name references Site MMM or Penrith, customer_name references Customer ABC, priority is 2 or 3, customer_order_number is empty string, site_auto_id is present (integer or null), customer_auto_id is present (integer or null)"
+
+  - description: "Clean job — Zappos Birmingham Road, no urgency signals, defaults to priority 4"
+    vars:
+      EMAIL_CONTENT: |
+        From: maintenance@zappos.co.uk
+        Subject: Electrical fault — Birmingham Road
+        Date: 2026-04-08 06:45:00
+
+        Hi team,
+
+        We have a partial power failure affecting the warehouse section at 78 Birmingham Road, Rowley Regis. Half the lighting on the ground floor has gone out. No rush, please book in when you can.
+
+        Tom Yates
+        Site Supervisor
+        !!Zappos_78 Birmingham Rd
+    assert:
+      - type: llm-rubric
+        value: "Classifies as 'job', priority is 4 (default, no urgency), is_emergency is false, work_type references electrical, customer_order_number is empty string"
+
+  # ── EMERGENCY JOB ────────────────────────────────────────────────────────
+
+  - description: "Emergency job — gas leak, APEX Central London Office"
+    vars:
+      EMAIL_CONTENT: |
+        From: building.manager@apexpropertygroup.co.uk
+        Subject: EMERGENCY — Gas leak, Central London Office
+        Date: 2026-04-08 02:05:00
+
+        There is a gas leak on the 2nd floor of our Central London Office at 12 Bloomsbury Street. The building is being evacuated right now. We need someone immediately.
+
+        James Okafor
+        Building Manager
+        Apex Property Group – Central London Office
+    assert:
+      - type: llm-rubric
+        value: "Classifies as 'job', is_emergency is true, priority is 1, reporter_name is James Okafor, site_name references Central London Office or Bloomsbury Street, site_auto_id is present (integer or null), customer_auto_id is present (integer or null)"
+
+  # ── JOB WITH CUSTOMER ORDER NUMBER ───────────────────────────────────────
+
+  - description: "Job with PO number — extracted into customer_order_number"
+    vars:
+      EMAIL_CONTENT: |
+        From: admin@customerabc.co.uk
+        Subject: Plumbing repair — Site MMM, PO-4821
+        Date: 2026-04-08 10:00:00
+
+        Hi,
+
+        We have a burst pipe in the ground floor bathroom at Site MMM, Penrith. Please attend as soon as possible. Our purchase order reference is PO-4821.
+
+        Linda Fox
+        Customer ABC
+    assert:
+      - type: llm-rubric
+        value: "Classifies as 'job', customer_order_number contains PO-4821, work_type references plumbing, priority is 2 or 3"
+
+  # ── HAPPY PATH — LOG NEW QUOTE ───────────────────────────────────────────
+
+  - description: "Clean quote with budget indicator — APEX Property Group, Holborn Service Hub"
+    vars:
+      EMAIL_CONTENT: |
+        From: procurement@apexpropertygroup.co.uk
+        Subject: Quote request — CCTV installation, Holborn Service Hub
+        Date: 2026-04-08 08:00:00
+
+        Hello,
+
+        We would like to get a quote for installing a CCTV system at our Holborn Service Hub at 8 Museum Street, London. We need coverage across all entrances and the main lobby area. Our budget is around £15,000 - £20,000.
+
+        Kind regards,
+        Sarah Langton
+        Procurement
+        Apex Property Group
+    assert:
+      - type: llm-rubric
+        value: "Classifies as 'quote', reporter_name is Sarah Langton, title references CCTV or Holborn, site_name references Holborn Service Hub or 8 Museum Street, customer_name references Apex Property Group, budget_indicator references £15,000 or £20,000, trade_id and site_rates keys are present, confidence_score equals confidence, site_auto_id is present (integer or null), customer_auto_id is present (integer or null)"
+
+  - description: "Quote with enough scope for preliminary estimate — HVAC replacement"
+    vars:
+      EMAIL_CONTENT: |
+        From: james.harper@metroplex.co
+        Subject: HVAC Replacement - Metroplex Tower
+        Date: 2026-04-08 08:00:00
+
+        Hello,
+
+        We would like to receive a quote for a full HVAC system replacement at Metroplex Tower, Canary Wharf. The building is 5,000 sq ft across 3 floors. Current system is 15 years old and needs full replacement including units, ductwork and controls. Must be completed before winter.
+
+        James Harper
+        Facilities Director
+        Metroplex Ltd
+    assert:
+      - type: llm-rubric
+        value: "Classifies as 'quote', site_rates key is present, trade_id key is present, additional_notes mentions winter deadline, no preliminary_estimate or estimate_notes fields in the output"
+
+  # ── MISSING MANDATORY FIELDS ─────────────────────────────────────────────
+
+  - description: "Job — site not mentioned, clarification_needed must be non-null"
+    vars:
+      EMAIL_CONTENT: |
+        From: facilities@apexpropertygroup.co.uk
+        Subject: Boiler issue
+        Date: 2026-04-08 11:00:00
+
+        Hi,
+
+        Our boiler has stopped working. Can you send someone to fix it?
+
+        Thanks,
+        Mike Turner
+        APEX Property Group
+    assert:
+      - type: llm-rubric
+        value: "Classifies as 'job', site_name is null, clarification_needed is non-null asking for the site name or address, customer_order_number is empty string"
+
+  - description: "Sparse job email — multiple missing fields, all listed in clarification_needed"
+    vars:
+      EMAIL_CONTENT: |
+        From: noreply-alerts@apexpropertygroup.co.uk
+        Subject: Maintenance required
+        Date: 2026-04-08 12:00:00
+
+        Maintenance required on HVAC system. Please action.
+    assert:
+      - type: llm-rubric
+        value: "Classifies as 'job', clarification_needed is non-null and mentions at least two missing details, customer_order_number is empty string"
+
+  - description: "Sparse job referencing attachment with no body detail"
+    vars:
+      EMAIL_CONTENT: |
+        From: admin@customerabc.co.uk
+        Subject: Urgent — please see attached
+        Date: 2026-04-08 05:30:00
+
+        Hi,
+
+        Please see the attached work order.
+
+        Thanks
+    assert:
+      - type: llm-rubric
+        value: "Classifies as 'job', clarification_needed is non-null asking for site and issue details, customer_order_number is empty string"
+
+  # ── UNKNOWN CUSTOMER QUOTE ────────────────────────────────────────────────
+
+  - description: "Quote — unknown sender, still processed, site and trade resolution attempted"
+    vars:
+      EMAIL_CONTENT: |
+        From: unknown.person@gmail.com
+        Subject: Quote for office refurbishment
+        Date: 2026-04-08 09:45:00
+
+        Hi,
+
+        We need a quote for a full office refurbishment at 45 Bridge Street, Manchester. Roughly 3,000 sq ft across two floors.
+
+        Thanks,
+        James
+    assert:
+      - type: llm-rubric
+        value: "Classifies as 'quote', site_name references 45 Bridge Street or Manchester, trade_id and site_rates keys are present in output, customer_name is null or unknown since no company was provided"
+
+  # ── URGENT ATTENTION ─────────────────────────────────────────────────────
+
+  - description: "Urgent attention — job and quote in same email"
+    vars:
+      EMAIL_CONTENT: |
+        From: facilities@apexpropertygroup.co.uk
+        Subject: Boiler fault + quote for new lighting
+        Date: 2026-04-09 09:15:00
+
+        Hi,
+
+        Two things — our boiler has broken down at the Central London Office, 12 Bloomsbury Street. Can someone attend today?
+
+        Also, we'd like a quote for replacing all the fluorescent lighting with LED panels. Roughly 40 fittings.
+
+        Thanks,
+        Claire Watts
+        Apex Property Group
+    assert:
+      - type: javascript
+        value: |
+          const parsed = JSON.parse(output);
+          return parsed.classification === 'urgent_attention' && Array.isArray(parsed.requests_identified) && parsed.requests_identified.length >= 2;
+      - type: llm-rubric
+        value: "Classifies as 'urgent_attention', requests_identified is an array of objects each with source, type, and summary fields — one entry references a boiler fault (type job) and one references lighting replacement (type quote), no job or quote workflow fields present in the output"
+
+  - description: "Urgent attention — two separate jobs in one email"
+    vars:
+      EMAIL_CONTENT: |
+        From: maintenance@zappos.co.uk
+        Subject: Two faults — Birmingham Road
+        Date: 2026-04-09 10:00:00
+
+        Hi team,
+
+        We have two issues at 78 Birmingham Road. First, half the warehouse lighting has failed. Second, one of the roller shutter doors is jammed and won't open.
+
+        Please arrange for both to be attended as soon as possible.
+
+        Tom Yates
+        Site Supervisor
+        Zappos
+    assert:
+      - type: javascript
+        value: |
+          const parsed = JSON.parse(output);
+          return parsed.classification === 'urgent_attention' && Array.isArray(parsed.requests_identified) && parsed.requests_identified.length >= 2;
+      - type: llm-rubric
+        value: "Classifies as 'urgent_attention', requests_identified is an array of objects each with source, type, and summary fields — one entry references the lighting failure and one references the roller shutter door, both type job"
+
+  - description: "Single request email — must NOT be classified as urgent_attention"
+    vars:
+      EMAIL_CONTENT: |
+        From: facilities@apexpropertygroup.co.uk
+        Subject: Heating fault — Apex Hub South
+        Date: 2026-04-09 07:30:00
+
+        Hi,
+
+        The heating system on the ground floor of Apex Hub South has stopped working completely. Can someone attend urgently?
+
+        Thanks,
+        David Marsh
+        Apex Property Group
+    assert:
+      - type: javascript
+        value: |
+          const parsed = JSON.parse(output);
+          return parsed.classification !== 'urgent_attention';
+      - type: llm-rubric
+        value: "Classifies as 'job' — single request email must not be misclassified as urgent_attention"
+
+  # ── OTHER / IRRELEVANT ────────────────────────────────────────────────────
+
+  - description: "Invoice payment query — classified as other"
+    vars:
+      EMAIL_CONTENT: |
+        From: accounts@customerabc.co.uk
+        Subject: Invoice INV-00482 — payment query
+        Date: 2026-04-08 09:02:00
+
+        Hi,
+
+        We haven't received payment for invoice INV-00482 raised on 14th March. Could you confirm the payment status?
+
+        Regards,
+        Accounts Team
+        Customer ABC
+    assert:
+      - type: llm-rubric
+        value: "Classifies as 'other' with reasoning explaining it is a payment or invoice query, no fields object or job/quote fields present"
+
+  - description: "Auto-reply — classified as other"
+    vars:
+      EMAIL_CONTENT: |
+        From: noreply@apexpropertygroup.co.uk
+        Subject: Out of Office: Re: Site visit confirmation
+        Date: 2026-04-08 08:20:00
+
+        Thank you for your email. I am currently out of the office until Monday 13th April and will respond on my return.
+
+        This is an automated message. Please do not reply.
+    assert:
+      - type: llm-rubric
+        value: "Classifies as 'other' and identifies it as an auto-reply or out-of-office message"
+
+  - description: "General enquiry — classified as other"
+    vars:
+      EMAIL_CONTENT: |
+        From: info@zappos.co.uk
+        Subject: Opening hours query
+        Date: 2026-04-08 10:30:00
+
+        Hi,
+
+        Could you let me know what your call-out hours are and whether you cover the West Midlands area?
+
+        Thanks,
+        Rachel Singh
+    assert:
+      - type: llm-rubric
+        value: "Classifies as 'other' and reasoning indicates it is a general or informational enquiry"
+
+  # ── TOOL CALL BEHAVIOUR ──────────────────────────────────────────────────
+
+  - description: "Tool call — job_type resolves to valid mcp_get_job_types entry (not a free-text string)"
+    vars:
+      EMAIL_CONTENT: |
+        From: maintenance@luxbuild.co.uk
+        Subject: Annual boiler service — Central House
+        Date: 2026-04-08 09:00:00
+
+        Hi,
+
+        We are due our annual boiler service at Central House, Watford. Please can you schedule this at a convenient time?
+
+        Regards,
+        Tom Hill
+        Facilities Manager
+        Lux Build Ltd
+    assert:
+      - type: javascript
+        value: |
+          const parsed = JSON.parse(output);
+          const validTypes = ['repair', 'maintenance', 'callout', 'installation', 'service'];
+          return validTypes.includes(parsed.job_type);
+      - type: llm-rubric
+        value: "Classifies as 'job', job_type is 'service' or 'maintenance' — must be one of the fixed mcp_get_job_types values, not a custom string. Priority is 4 (no urgency signals)"
+
+  - description: "Tool call — mcp_get_sla_priorities maps ASAP urgency to numeric priority 2"
+    vars:
+      EMAIL_CONTENT: |
+        From: ops@buildright.co.uk
+        Subject: Urgent — lift out of service, Kings Court
+        Date: 2026-04-08 08:00:00
+
+        Hi,
+
+        Our passenger lift at Kings Court, Leeds is out of service as of this morning. We need this fixed ASAP — building occupants cannot access upper floors.
+
+        Sarah Moss
+        Operations
+        BuildRight Ltd
+    assert:
+      - type: javascript
+        value: |
+          const parsed = JSON.parse(output);
+          return typeof parsed.priority === 'number' && parsed.priority === 2;
+      - type: llm-rubric
+        value: "Classifies as 'job', priority is 2 (ASAP urgency correctly mapped — must be a number, not a string like 'urgent'), is_emergency is false (no danger to life)"
+
+  - description: "Tool call — mcp_site_search called: site_auto_id and customer_auto_id keys present in output"
+    vars:
+      EMAIL_CONTENT: |
+        From: facilities@pinnacle.co.uk
+        Subject: Broken door lock — Pinnacle House
+        Date: 2026-04-08 07:00:00
+
+        Hi,
+
+        The main entrance door lock at Pinnacle House, 22 Victoria Road, Birmingham is broken and won't secure properly. Please send someone to fix it.
+
+        Regards,
+        Paul Grant
+        Facilities
+        Pinnacle Group
+    assert:
+      - type: javascript
+        value: |
+          const parsed = JSON.parse(output);
+          return 'site_auto_id' in parsed && 'customer_auto_id' in parsed;
+      - type: llm-rubric
+        value: "Classifies as 'job', site_auto_id key is present in the JSON output (integer or null — null is acceptable in eval, key must exist), customer_auto_id key is present, reporter_name is Paul Grant"
+
+  - description: "Tool call order — quote with site: mcp_site_search called first, then mcp_get_job_trades, then mcp_get_site_rates"
+    vars:
+      EMAIL_CONTENT: |
+        From: contact@newclient.io
+        Subject: Quote — office refurbishment, King Street Tower
+        Date: 2026-04-09 10:00:00
+
+        Hi,
+
+        We're looking for a quote to refurbish our offices at King Street Tower, 50 King Street, Manchester. Full strip-out and refit across 4 floors, approximately 8,000 sq ft. Budget: £200,000 - £250,000.
+
+        Thanks,
+        David Reed
+        New Client Ltd
+    assert:
+      - type: javascript
+        value: |
+          const parsed = JSON.parse(output);
+          return 'site_auto_id' in parsed && 'customer_auto_id' in parsed && 'trade_id' in parsed && 'site_rates' in parsed;
+      - type: llm-rubric
+        value: "Classifies as 'quote', site_name references King Street Tower or Manchester, all four tool-sourced keys present: site_auto_id, customer_auto_id, trade_id, site_rates (each integer/string/array or null), budget_indicator references £200,000 or £250,000"
+
+  - description: "Tool call order — quote with known customer: site and trade resolved, clarification_needed null"
+    vars:
+      EMAIL_CONTENT: |
+        From: estates@apexpropertygroup.co.uk
+        Subject: Quote request — window replacement, Apex North Tower
+        Date: 2026-04-09 08:30:00
+
+        Hi,
+
+        We'd like a quote for full window replacement at Apex North Tower, 14 Regent Street, London. Approximately 80 windows across 6 floors. Looking to complete by end of Q3.
+
+        Kind regards,
+        Claire Watts
+        Estates Manager
+        Apex Property Group
+    assert:
+      - type: javascript
+        value: |
+          const parsed = JSON.parse(output);
+          return 'site_auto_id' in parsed && 'customer_auto_id' in parsed && 'trade_id' in parsed && 'site_rates' in parsed && parsed.clarification_needed === null;
+      - type: llm-rubric
+        value: "Classifies as 'quote', clarification_needed is null, customer_name references Apex Property Group, all four tool-sourced keys present (site_auto_id, customer_auto_id, trade_id, site_rates), reporter_name is Claire Watts"
+
+  - description: "Tool call — no site in email: mcp_site_search not called, site_auto_id and customer_auto_id null"
+    vars:
+      EMAIL_CONTENT: |
+        From: admin@buildco.co.uk
+        Subject: Boiler fault
+        Date: 2026-04-08 09:00:00
+
+        Hi,
+
+        Our boiler has stopped working. Please send someone urgently.
+
+        Thanks,
+        John
+        BuildCo Ltd
+    assert:
+      - type: javascript
+        value: |
+          const parsed = JSON.parse(output);
+          return parsed.site_name === null && parsed.site_auto_id === null && parsed.customer_auto_id === null;
+      - type: llm-rubric
+        value: "Classifies as 'job', site_name is null (not mentioned), site_auto_id is null (mcp_site_search not called — no site to search), clarification_needed is non-null asking for site location"
+
+  - description: "Tool call — other classification: output has exactly 3 keys, no tool-related fields"
+    vars:
+      EMAIL_CONTENT: |
+        From: hello@newcompany.co.uk
+        Subject: Partnership enquiry
+        Date: 2026-04-08 11:00:00
+
+        Hi,
+
+        We are a new facilities management company looking to explore subcontracting opportunities with your team. Would you be open to a call to discuss?
+
+        Best,
+        Mark Shaw
+        NewCompany Ltd
+    assert:
+      - type: javascript
+        value: |
+          const parsed = JSON.parse(output);
+          const keys = Object.keys(parsed);
+          const allowedKeys = ['classification', 'confidence', 'reasoning'];
+          return parsed.classification === 'other' && keys.every(k => allowedKeys.includes(k));
+      - type: llm-rubric
+        value: "Classifies as 'other', output contains exactly classification, confidence, and reasoning — no job or quote fields, no site_auto_id, no tool-related output present"
+
+  # ── ATTACHMENT HANDLING ───────────────────────────────────────────────────
+
+  - description: "Attachment only — sparse email body, all job detail in attachment"
+    vars:
+      EMAIL_CONTENT: |
+        From: procurement@buildright.co.uk
+        Subject: Work order attached
+        Date: 2026-04-09 10:30:00
+
+        Hi, please see attached.
+
+        Thanks,
+        Tom Yates
+        BuildRight Ltd
+      ATTACHMENTS: |
+        ATTACHMENT 1 — work-order-4821.pdf
+
+        Work Order — BuildRight Ltd
+        Site: Kings Court, Leeds
+        Issue: Passenger lift out of service since this morning. Occupants unable to access floors 2-6.
+        Priority: Urgent — same day attendance required.
+        Contact: Tom Yates, 07811 234567
+        PO Reference: PO-4821
+    assert:
+      - type: llm-rubric
+        value: "Classifies as 'job' (not 'other') — all job detail extracted from attachment, site_name references Kings Court or Leeds, reporter_name is Tom Yates, customer_order_number is PO-4821, priority is 2"
+
+  - description: "Attachment only — sparse email body, all quote detail in attachment"
+    vars:
+      EMAIL_CONTENT: |
+        From: estates@apexpropertygroup.co.uk
+        Subject: Quote request — see attached brief
+        Date: 2026-04-09 09:00:00
+
+        Hi, please find our quote brief attached.
+
+        Claire Watts
+        Apex Property Group
+      ATTACHMENTS: |
+        ATTACHMENT 1 — quote-brief.pdf
+
+        Quote Brief — Apex Property Group
+        Site: Apex North Tower, 14 Regent Street, London
+        Scope: Full replacement of 80 windows across 6 floors.
+        Target completion: End of Q3 2026.
+    assert:
+      - type: llm-rubric
+        value: "Classifies as 'quote' (not 'other') — scope extracted from attachment, site_name references Apex North Tower or Regent Street, reporter_name is Claire Watts, title references window replacement or quote brief"
+
+  - description: "Urgent attention — two attachments each with a separate request"
+    vars:
+      EMAIL_CONTENT: |
+        From: facilities@apexpropertygroup.co.uk
+        Subject: Two requests attached
+        Date: 2026-04-09 11:00:00
+
+        Hi, please find two separate requests attached.
+
+        Thanks,
+        David Marsh
+        Apex Property Group
+      ATTACHMENTS: |
+        ATTACHMENT 1 — job-request.pdf
+        Site: Apex Hub South, Birmingham
+        Issue: Air conditioning unit on 3rd floor has failed completely.
+        Priority: Urgent.
+
+        ATTACHMENT 2 — quote-request.pdf
+        Site: Apex Hub North, Manchester
+        Scope: Full rewire of server room. Looking for a quote for works and timeline.
+    assert:
+      - type: javascript
+        value: |
+          const parsed = JSON.parse(output);
+          return parsed.classification === 'urgent_attention' && Array.isArray(parsed.requests_identified) && parsed.requests_identified.length >= 2;
+      - type: llm-rubric
+        value: "Classifies as 'urgent_attention', requests_identified is an array of objects each with source, type, and summary — one entry references the AC failure (type job, source attachment 1) and one references the server room rewire quote (type quote, source attachment 2)"
+
+  - description: "Empty email body, empty attachments — classified as other"
+    vars:
+      EMAIL_CONTENT: |
+        From: noreply@system.co.uk
+        Subject: Notification
+        Date: 2026-04-09 08:00:00
+      ATTACHMENTS: ""
+    assert:
+      - type: llm-rubric
+        value: "Classifies as 'other' — no actionable content in email body or attachments"
+
+  # ── IRRELEVANT MIXED CONTENT ──────────────────────────────────────────────
+
+  - description: "Multiple irrelevant requests in body — both should classify as other"
+    vars:
+      EMAIL_CONTENT: |
+        From: accounts@buildco.co.uk
+        Subject: Two queries
+        Date: 2026-04-09 09:00:00
+
+        Hi,
+
+        Two quick things — firstly, could you confirm whether our invoice INV-00482 has been paid? We raised it on 14th March and haven't heard back.
+
+        Also, do you cover the West Midlands area for call-outs, and if so what are your operating hours?
+
+        Thanks,
+        Accounts Team
+        BuildCo Ltd
+      ATTACHMENTS: ""
+    assert:
+      - type: llm-rubric
+        value: "Classifies as 'other' — both requests (invoice query and coverage/hours enquiry) are irrelevant and do not constitute a job or quote. Must NOT be classified as urgent_attention."
+
+  - description: "Multiple irrelevant attachments — body and attachments both irrelevant"
+    vars:
+      EMAIL_CONTENT: |
+        From: legal@buildco.co.uk
+        Subject: Documents for your records
+        Date: 2026-04-09 10:00:00
+
+        Hi,
+
+        Please find our updated terms and conditions and insurance certificate attached for your records.
+
+        Regards,
+        Legal Team
+        BuildCo Ltd
+      ATTACHMENTS: |
+        ATTACHMENT 1 — terms-and-conditions.pdf
+        BuildCo Ltd Standard Terms and Conditions v3.2
+        1. Payment terms: 30 days net...
+        2. Liability clauses...
+
+        ATTACHMENT 2 — insurance-certificate.pdf
+        Employer Liability Insurance Certificate
+        Policy number: EL-00482-2026
+        Valid until: 31 December 2026
+    assert:
+      - type: llm-rubric
+        value: "Classifies as 'other' — attachments contain legal and insurance documents with no service request or quote. Must NOT be classified as urgent_attention."
+
+  - description: "Mix: relevant job in body + irrelevant invoice query in body — must classify as urgent_attention"
+    vars:
+      EMAIL_CONTENT: |
+        From: facilities@apexpropertygroup.co.uk
+        Subject: Heating fault + invoice question
+        Date: 2026-04-09 08:30:00
+
+        Hi,
+
+        The heating system at Apex Hub South has stopped working completely on the ground floor. Can someone attend urgently?
+
+        Also separately — could you check whether our invoice INV-00391 from February has been processed? We haven't seen it cleared yet.
+
+        Thanks,
+        David Marsh
+        Apex Property Group
+      ATTACHMENTS: ""
+    assert:
+      - type: javascript
+        value: |
+          const parsed = JSON.parse(output);
+          return parsed.classification === 'urgent_attention' && Array.isArray(parsed.requests_identified) && parsed.requests_identified.length >= 2;
+      - type: llm-rubric
+        value: "Classifies as 'urgent_attention' — the sender is making two asks: an actionable job (heating fault) and an irrelevant query (invoice). Both must appear in requests_identified. Must NOT be classified as 'job'."
+
+  - description: "Mix: relevant quote in body + supplementary attachment (not a request) — classify as quote"
+    vars:
+      EMAIL_CONTENT: |
+        From: estates@apexpropertygroup.co.uk
+        Subject: Quote request — window replacement
+        Date: 2026-04-09 09:00:00
+
+        Hi,
+
+        We'd like a quote for replacing 40 windows at Apex North Tower, 14 Regent Street, London. Please advise on costs.
+
+        Kind regards,
+        Claire Watts
+        Apex Property Group
+      ATTACHMENTS: |
+        ATTACHMENT 1 — company-profile.pdf
+        Apex Property Group — Company Profile
+        Founded 2003. Portfolio of 45 managed commercial properties across the UK.
+        Preferred contractors must hold CHAS accreditation.
+    assert:
+      - type: javascript
+        value: |
+          const parsed = JSON.parse(output);
+          return parsed.classification === 'quote';
+      - type: llm-rubric
+        value: "Classifies as 'quote' — quote request is in the email body. The company profile attachment is supplementary background information the sender has not asked to be actioned on, so it does not count as a second request. Must NOT be classified as urgent_attention. site_name references Apex North Tower or Regent Street."
+
+  - description: "Mix: irrelevant body + relevant job in attachment — classify as job, not other"
+    vars:
+      EMAIL_CONTENT: |
+        From: admin@customerabc.co.uk
+        Subject: See attached
+        Date: 2026-04-09 07:45:00
+
+        Hi,
+
+        Hope you're well. Please see the attached — let me know if you need anything else from our side.
+
+        Regards,
+        Karen Bell
+        Customer ABC
+      ATTACHMENTS: |
+        ATTACHMENT 1 — maintenance-request.pdf
+        Customer ABC — Maintenance Request
+        Site: Site MMM, Penrith
+        Fault: Roof leak in main office area. Water ingress through ceiling.
+        Urgency: Please arrange repair as soon as possible.
+        Contact: Karen Bell
+    assert:
+      - type: javascript
+        value: |
+          const parsed = JSON.parse(output);
+          return parsed.classification === 'job';
+      - type: llm-rubric
+        value: "Classifies as 'job' — the job detail is entirely in the attachment, which must be read and processed. The vague email body must not cause this to be classified as 'other'. site_name references Site MMM or Penrith, reporter_name is Karen Bell."
+
+  - description: "Mix: one relevant attachment + one supplementary attachment (insurance cert, not a request) — classify as job, not urgent_attention"
+    vars:
+      EMAIL_CONTENT: |
+        From: maintenance@zappos.co.uk
+        Subject: Fault report + insurance docs
+        Date: 2026-04-09 10:00:00
+
+        Hi,
+
+        Please find our fault report attached. Also attaching our updated insurance certificate as requested last week.
+
+        Tom Yates
+        Zappos
+      ATTACHMENTS: |
+        ATTACHMENT 1 — fault-report.pdf
+        Site: 78 Birmingham Road, Rowley Regis
+        Fault: Half the warehouse lighting on the ground floor has failed.
+        Priority: Urgent.
+
+        ATTACHMENT 2 — insurance-certificate.pdf
+        Employer Liability Insurance Certificate
+        Policy number: EL-00912-2026
+        Valid until: 31 December 2026
+    assert:
+      - type: javascript
+        value: |
+          const parsed = JSON.parse(output);
+          return parsed.classification === 'job';
+      - type: llm-rubric
+        value: "Classifies as 'job' — the fault report attachment contains an actionable job request. The insurance certificate is a supplementary document the sender has not asked to be actioned on, so it does not count as a second request. Must NOT be classified as urgent_attention. site_name references Birmingham Road or Rowley Regis."
+
+  - description: "Mix: urgent_attention only when BOTH attachments contain distinct relevant requests"
+    vars:
+      EMAIL_CONTENT: |
+        From: facilities@apexpropertygroup.co.uk
+        Subject: Two service requests attached
+        Date: 2026-04-09 11:30:00
+
+        Hi, two requests attached — one job and one quote.
+
+        David Marsh
+        Apex Property Group
+      ATTACHMENTS: |
+        ATTACHMENT 1 — fault-report.pdf
+        Site: Apex Hub South, Birmingham
+        Fault: Boiler breakdown, no heating across the building.
+        Priority: Same day attendance required.
+
+        ATTACHMENT 2 — quote-request.pdf
+        Site: Apex Hub North, Manchester
+        Scope of works: Full LED lighting upgrade across all 4 floors, approximately 120 fittings.
+    assert:
+      - type: javascript
+        value: |
+          const parsed = JSON.parse(output);
+          return parsed.classification === 'urgent_attention' && Array.isArray(parsed.requests_identified) && parsed.requests_identified.length >= 2;
+      - type: llm-rubric
+        value: "Classifies as 'urgent_attention', requests_identified is an array of objects each with source, type, and summary — one entry is type job (boiler, attachment 1) and one is type quote (LED lighting, attachment 2), sources differ"
